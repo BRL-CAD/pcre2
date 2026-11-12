@@ -12180,8 +12180,14 @@ compile_iterator_matchingpath(compiler_common *common, PCRE2_SPTR cc, backtrack_
       break;
     }
 
-#if defined SUPPORT_UNICODE && PCRE2_CODE_UNIT_WIDTH != 32
+#if defined SUPPORT_UNICODE
+    /* With invalid_utf, extuni can fail after its helper call has clobbered
+    STR_PTR, so the restart position must be kept in a saved register. */
+#if PCRE2_CODE_UNIT_WIDTH != 32
     if (common->utf)
+#else
+    if (type == OP_EXTUNI && common->invalid_utf)
+#endif
     {
       SLJIT_ASSERT(tmp_base == TMP3 || common->locals_size >= 3 * SSIZE_OF(sw));
 
@@ -12218,7 +12224,8 @@ compile_iterator_matchingpath(compiler_common *common, PCRE2_SPTR cc, backtrack_
 
     detect_partial_match(common, &no_match);
     label = LABEL();
-    /* Extuni never fails, so no_char1_match is not used in that case.
+    /* Extuni never fails without invalid_utf (handled above), so no_char1_match
+       is not used in that case.
        Anynl optionally reads an extra character on success. */
     compile_char1_matchingpath(common, type, cc, &no_char1_match, FALSE);
     detect_partial_match_to(common, label);
