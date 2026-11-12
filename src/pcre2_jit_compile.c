@@ -12181,8 +12181,11 @@ compile_iterator_matchingpath(compiler_common *common, PCRE2_SPTR cc, backtrack_
     }
 
 #if defined SUPPORT_UNICODE
-    /* With invalid_utf, extuni can fail after its helper call has clobbered
-    STR_PTR, so the restart position must be kept in a saved register. */
+    /* Keep the position after the last matched item and restore it on
+    failure. This is needed when a failed item may have advanced STR_PTR by
+    other than one code unit: any UTF-8/16 character, or an extuni that fails
+    because of invalid_utf (its helper call has clobbered STR_PTR, and TMP3).
+    Otherwise the cheaper code below undoes the failed item arithmetically. */
 #if PCRE2_CODE_UNIT_WIDTH != 32
     if (common->utf)
 #else
@@ -12224,8 +12227,10 @@ compile_iterator_matchingpath(compiler_common *common, PCRE2_SPTR cc, backtrack_
 
     detect_partial_match(common, &no_match);
     label = LABEL();
-    /* Extuni never fails without invalid_utf (handled above), so no_char1_match
-       is not used in that case.
+    /* Every item here advances STR_PTR by exactly one code unit before it can
+       fail, so a failure is undone by stepping back one code unit. Extuni cannot
+       be undone that way, but it never fails without invalid_utf (handled
+       above), so no_char1_match is not used in that case.
        Anynl optionally reads an extra character on success. */
     compile_char1_matchingpath(common, type, cc, &no_char1_match, FALSE);
     detect_partial_match_to(common, label);
@@ -12249,6 +12254,10 @@ compile_iterator_matchingpath(compiler_common *common, PCRE2_SPTR cc, backtrack_
     SLJIT_ASSERT(backtrack == NULL && early_fail_ptr == 0);
     max += exact;
 
+    /* The code below keeps its counter in TMP3 and undoes a failed item by
+    stepping back one code unit. Extuni clobbers TMP3 (helper call) and may
+    span several code units, as may UTF-8/16 characters, so these need a
+    counter which survives the call and a saved restore position. */
 #if defined SUPPORT_UNICODE && PCRE2_CODE_UNIT_WIDTH != 32
     if (type == OP_EXTUNI || common->utf)
 #else
@@ -12264,7 +12273,9 @@ compile_iterator_matchingpath(compiler_common *common, PCRE2_SPTR cc, backtrack_
       tmp_base = TMP3;
 #ifdef SUPPORT_UNICODE
       if (type == OP_EXTUNI && common->invalid_utf) {
-        /* Extuni only modifies TMP3 on successful match, except when invalid_utf is enabled. */
+        /* The extuni helper call clobbers TMP3. That is harmless on success,
+           as TMP3 is reloaded before it is read, but with invalid_utf extuni
+           can fail, so the restore position must survive the call. */
         SLJIT_ASSERT(common->locals_size >= 4 * SSIZE_OF(sw));
         OP1(SLJIT_MOV, SLJIT_MEM1(SLJIT_SP), LOCAL3, STACK_LIMIT, 0);
         tmp_base = STACK_LIMIT;
